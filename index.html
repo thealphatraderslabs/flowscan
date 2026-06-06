@@ -1,0 +1,1111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FLOWSCAN — Market Interest Flow</title>
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;500;700;800&display=swap');
+
+:root {
+  --bg:       #080c10;
+  --bg2:      #0d1117;
+  --bg3:      #111820;
+  --border:   rgba(255,255,255,0.07);
+  --border2:  rgba(255,255,255,0.12);
+  --text:     #c9d1d9;
+  --muted:    #4a5568;
+  --dim:      #2d3748;
+
+  --heat:     #ff6b35;
+  --active:   #38bdf8;
+  --watch:    #a78bfa;
+  --crowd:    #fbbf24;
+  --cool:     #64748b;
+  --neutral:  #475569;
+
+  --score-hi: #22d3ee;
+  --score-md: #a78bfa;
+  --score-lo: #475569;
+
+  --bar-oi:   #38bdf8;
+  --bar-fund: #34d399;
+  --bar-vol:  #a78bfa;
+  --bar-div:  #fb923c;
+  --bar-conf: #f472b6;
+}
+
+* { margin:0; padding:0; box-sizing:border-box; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Syne', sans-serif;
+  font-size: 14px;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* noise grain overlay */
+body::before {
+  content:'';
+  position:fixed; inset:0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+  background-size: 256px;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.4;
+}
+
+/* ── LAYOUT ── */
+.shell { position:relative; z-index:1; display:flex; flex-direction:column; min-height:100vh; }
+
+header {
+  display:flex; align-items:center; justify-content:space-between;
+  padding:16px 24px; border-bottom:1px solid var(--border);
+  background: linear-gradient(180deg, rgba(56,189,248,0.04) 0%, transparent 100%);
+}
+
+.logo {
+  display:flex; align-items:baseline; gap:10px;
+}
+.logo-mark {
+  font-family:'Space Mono', monospace;
+  font-size:18px; font-weight:700;
+  color:#fff; letter-spacing:-1px;
+}
+.logo-mark span { color: var(--score-hi); }
+.logo-sub {
+  font-family:'Space Mono', monospace;
+  font-size:10px; color: var(--muted);
+  letter-spacing:2px; text-transform:uppercase;
+}
+
+.header-right { display:flex; align-items:center; gap:16px; }
+
+.scan-time {
+  font-family:'Space Mono', monospace;
+  font-size:10px; color:var(--muted);
+  letter-spacing:1px;
+}
+
+.btn-scan {
+  font-family:'Space Mono', monospace;
+  font-size:11px; font-weight:700;
+  letter-spacing:2px; text-transform:uppercase;
+  padding:9px 20px;
+  background: transparent;
+  border: 1px solid var(--score-hi);
+  color: var(--score-hi);
+  border-radius:4px; cursor:pointer;
+  transition: all 0.2s;
+  display:flex; align-items:center; gap:8px;
+}
+.btn-scan:hover { background: rgba(34,211,238,0.08); box-shadow: 0 0 20px rgba(34,211,238,0.15); }
+.btn-scan:disabled { opacity:0.4; cursor:not-allowed; }
+.btn-scan .pulse {
+  width:7px; height:7px; border-radius:50%;
+  background:var(--score-hi);
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+@keyframes pulse-dot { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.3;transform:scale(0.7)} }
+.btn-scan.scanning .pulse { animation: spin-dot 0.6s linear infinite; }
+@keyframes spin-dot { to { transform:rotate(360deg); } }
+
+/* ── STATE BAR ── */
+.state-bar {
+  display:flex; gap:0; border-bottom:1px solid var(--border);
+  overflow-x:auto;
+}
+.state-pill {
+  display:flex; align-items:center; gap:8px;
+  padding:10px 20px;
+  font-family:'Space Mono', monospace;
+  font-size:10px; letter-spacing:1px;
+  border-right:1px solid var(--border);
+  white-space:nowrap; cursor:pointer;
+  transition: background 0.15s;
+  color:var(--muted);
+}
+.state-pill:hover { background:rgba(255,255,255,0.03); }
+.state-pill.active-filter { background:rgba(255,255,255,0.05); }
+.state-pill .dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+.state-pill .cnt { font-size:11px; font-weight:700; }
+.s-heat  .dot { background:var(--heat); box-shadow:0 0 6px var(--heat); }
+.s-active .dot { background:var(--active); box-shadow:0 0 6px var(--active); }
+.s-watch  .dot { background:var(--watch); }
+.s-crowd  .dot { background:var(--crowd); }
+.s-cool   .dot { background:var(--cool); }
+.s-neutral .dot { background:var(--neutral); }
+.s-all .dot { background: linear-gradient(135deg,var(--heat),var(--active)); }
+
+/* ── MAIN GRID ── */
+.main { display:grid; grid-template-columns:1fr 380px; flex:1; }
+
+/* ── RADAR PANEL ── */
+.radar-panel { border-right:1px solid var(--border); }
+
+.panel-head {
+  display:flex; align-items:center; justify-content:space-between;
+  padding:14px 20px; border-bottom:1px solid var(--border);
+  background:rgba(255,255,255,0.01);
+}
+.panel-title {
+  font-family:'Space Mono', monospace;
+  font-size:10px; letter-spacing:2px;
+  color:var(--muted); text-transform:uppercase;
+}
+.sort-row { display:flex; gap:4px; }
+.sort-btn {
+  font-family:'Space Mono', monospace;
+  font-size:9px; letter-spacing:1px;
+  padding:4px 10px; border-radius:3px;
+  background:transparent; border:1px solid var(--border);
+  color:var(--muted); cursor:pointer; transition:all 0.15s;
+}
+.sort-btn:hover, .sort-btn.active-sort {
+  border-color:var(--score-hi); color:var(--score-hi);
+  background:rgba(34,211,238,0.06);
+}
+
+/* ── COIN ROWS ── */
+.coin-list { overflow-y:auto; }
+
+.coin-row {
+  display:grid;
+  grid-template-columns: 36px 120px 70px 1fr 90px 80px;
+  align-items:center; gap:0;
+  padding:12px 20px;
+  border-bottom:1px solid var(--border);
+  cursor:pointer; transition:background 0.12s;
+  min-height:64px;
+}
+.coin-row:hover { background:rgba(255,255,255,0.025); }
+.coin-row.selected { background:rgba(34,211,238,0.05); border-left:2px solid var(--score-hi); padding-left:18px; }
+
+.rank-num {
+  font-family:'Space Mono', monospace;
+  font-size:10px; color:var(--muted);
+  text-align:center;
+}
+.rank-num.top3 { color:var(--heat); font-weight:700; }
+
+.sym-col { display:flex; flex-direction:column; gap:3px; }
+.sym-name {
+  font-family:'Syne', sans-serif;
+  font-size:14px; font-weight:700; color:#fff;
+  letter-spacing:0.5px;
+}
+.state-badge {
+  display:inline-block;
+  font-family:'Space Mono', monospace;
+  font-size:8px; letter-spacing:1px;
+  padding:2px 6px; border-radius:2px;
+  font-weight:700; width:fit-content;
+}
+.badge-HEATING  { background:rgba(255,107,53,0.15); color:var(--heat); border:1px solid rgba(255,107,53,0.3); }
+.badge-ACTIVE   { background:rgba(56,189,248,0.12); color:var(--active); border:1px solid rgba(56,189,248,0.25); }
+.badge-WATCHING { background:rgba(167,139,250,0.12); color:var(--watch); border:1px solid rgba(167,139,250,0.25); }
+.badge-CROWDED  { background:rgba(251,191,36,0.12); color:var(--crowd); border:1px solid rgba(251,191,36,0.25); }
+.badge-COOLING  { background:rgba(100,116,139,0.12); color:var(--cool); border:1px solid rgba(100,116,139,0.3); }
+.badge-NEUTRAL  { background:rgba(71,85,105,0.12); color:var(--muted); border:1px solid var(--border); }
+
+.score-col {
+  display:flex; flex-direction:column; align-items:center; gap:3px;
+}
+.score-val {
+  font-family:'Space Mono', monospace;
+  font-size:18px; font-weight:700;
+  line-height:1;
+}
+.score-val.hi { color:var(--score-hi); }
+.score-val.md { color:var(--score-md); }
+.score-val.lo { color:var(--score-lo); }
+
+.mini-bars { display:flex; gap:2px; align-items:flex-end; height:16px; }
+.mini-bar {
+  width:5px; border-radius:1px;
+  transition: height 0.3s ease;
+}
+
+.metrics-col { display:flex; flex-direction:column; gap:4px; padding:0 8px; }
+.metric-line {
+  display:flex; align-items:center; gap:6px;
+  font-family:'Space Mono', monospace; font-size:9px;
+}
+.ml { color:var(--muted); width:18px; flex-shrink:0; }
+.mv { color:var(--text); }
+.mv.pos { color:#34d399; }
+.mv.neg { color:#f87171; }
+
+.oi-col { text-align:right; }
+.oi-val {
+  font-family:'Space Mono', monospace;
+  font-size:11px; color:var(--text);
+}
+.oi-chg {
+  font-family:'Space Mono', monospace;
+  font-size:10px; margin-top:2px;
+}
+.oi-chg.pos { color:#34d399; }
+.oi-chg.neg { color:#f87171; }
+
+.fund-col { text-align:right; }
+.fund-val {
+  font-family:'Space Mono', monospace;
+  font-size:11px;
+}
+.fund-val.pos { color:var(--crowd); }
+.fund-val.neg { color:#38bdf8; }
+.fund-val.neutral { color:var(--muted); }
+
+/* ── DEEP DIVE PANEL ── */
+.dive-panel {
+  display:flex; flex-direction:column;
+  background:var(--bg2);
+}
+
+.dive-empty {
+  flex:1; display:flex; flex-direction:column;
+  align-items:center; justify-content:center;
+  gap:16px; padding:40px;
+  color:var(--muted);
+}
+.dive-empty .big-sym {
+  font-family:'Space Mono', monospace;
+  font-size:48px; font-weight:700;
+  color:var(--dim); letter-spacing:-2px;
+}
+.dive-empty p {
+  font-family:'Space Mono', monospace;
+  font-size:10px; letter-spacing:2px;
+  text-align:center; line-height:1.8;
+}
+
+.dive-content { flex:1; display:flex; flex-direction:column; overflow-y:auto; }
+
+.dive-header {
+  padding:16px 20px; border-bottom:1px solid var(--border);
+  display:flex; align-items:flex-start; justify-content:space-between;
+}
+.dive-sym {
+  font-family:'Syne', sans-serif;
+  font-size:22px; font-weight:800; color:#fff;
+  letter-spacing:-0.5px;
+}
+.dive-price {
+  font-family:'Space Mono', monospace;
+  font-size:14px; font-weight:700; color:var(--score-hi);
+  margin-top:4px;
+}
+.dive-score-big {
+  font-family:'Space Mono', monospace;
+  font-size:36px; font-weight:700;
+  line-height:1;
+}
+.dive-score-lbl {
+  font-family:'Space Mono', monospace;
+  font-size:8px; letter-spacing:2px;
+  color:var(--muted); text-align:right; margin-top:4px;
+}
+
+.dive-section { padding:16px 20px; border-bottom:1px solid var(--border); }
+.dive-section-title {
+  font-family:'Space Mono', monospace;
+  font-size:9px; letter-spacing:2px;
+  color:var(--muted); text-transform:uppercase; margin-bottom:12px;
+}
+
+/* breakdown bars */
+.breakdown-list { display:flex; flex-direction:column; gap:8px; }
+.bk-row { display:flex; flex-direction:column; gap:3px; }
+.bk-head { display:flex; justify-content:space-between; align-items:center; }
+.bk-name {
+  font-family:'Space Mono', monospace;
+  font-size:9px; letter-spacing:1px; color:var(--muted);
+}
+.bk-val {
+  font-family:'Space Mono', monospace;
+  font-size:10px; font-weight:700;
+}
+.bk-track {
+  height:4px; background:var(--dim);
+  border-radius:2px; overflow:hidden;
+}
+.bk-fill {
+  height:100%; border-radius:2px;
+  transition: width 0.5s cubic-bezier(0.4,0,0.2,1);
+}
+
+/* cross-exchange table */
+.cx-grid {
+  display:grid; grid-template-columns:1fr 1fr;
+  gap:8px;
+}
+.cx-card {
+  background:var(--bg3); border:1px solid var(--border);
+  border-radius:6px; padding:12px;
+}
+.cx-exch {
+  font-family:'Space Mono', monospace;
+  font-size:9px; letter-spacing:1px;
+  color:var(--muted); margin-bottom:8px;
+}
+.cx-price {
+  font-family:'Space Mono', monospace;
+  font-size:13px; font-weight:700; color:#fff;
+}
+.cx-metric {
+  display:flex; justify-content:space-between;
+  font-family:'Space Mono', monospace;
+  font-size:9px; margin-top:5px;
+}
+.cx-metric-l { color:var(--muted); }
+.cx-metric-v { color:var(--text); }
+
+/* chart area */
+.chart-wrap {
+  padding:16px 20px;
+}
+.chart-tabs { display:flex; gap:4px; margin-bottom:12px; }
+.chart-tab {
+  font-family:'Space Mono', monospace;
+  font-size:9px; letter-spacing:1px;
+  padding:5px 12px; border-radius:3px;
+  background:transparent; border:1px solid var(--border);
+  color:var(--muted); cursor:pointer; transition:all 0.15s;
+}
+.chart-tab:hover, .chart-tab.active-tab {
+  border-color:var(--score-hi); color:var(--score-hi);
+  background:rgba(34,211,238,0.06);
+}
+#deepChart { width:100%; border-radius:4px; overflow:hidden; }
+
+/* funding history mini grid */
+.fund-hist { display:flex; gap:4px; flex-wrap:wrap; }
+.fund-chip {
+  font-family:'Space Mono', monospace;
+  font-size:9px; padding:3px 7px;
+  border-radius:3px; border:1px solid;
+}
+.fund-chip.pos { background:rgba(251,191,36,0.1); color:var(--crowd); border-color:rgba(251,191,36,0.25); }
+.fund-chip.neg { background:rgba(56,189,248,0.1); color:var(--active); border-color:rgba(56,189,248,0.25); }
+.fund-chip.zero { background:rgba(52,211,153,0.1); color:#34d399; border-color:rgba(52,211,153,0.25); }
+
+/* heatmap panel */
+.heatmap-panel { padding:0; }
+.heatmap-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fill, minmax(72px, 1fr));
+  gap:4px; padding:16px;
+}
+.hm-cell {
+  aspect-ratio:1;
+  border-radius:4px;
+  display:flex; flex-direction:column;
+  align-items:center; justify-content:center;
+  cursor:pointer; border:1px solid transparent;
+  transition: transform 0.15s, border-color 0.15s;
+  overflow:hidden;
+}
+.hm-cell:hover { transform:scale(1.05); border-color:rgba(255,255,255,0.2); }
+.hm-sym {
+  font-family:'Syne', sans-serif;
+  font-size:11px; font-weight:700; color:#fff;
+  letter-spacing:0.5px;
+}
+.hm-score {
+  font-family:'Space Mono', monospace;
+  font-size:13px; font-weight:700; margin-top:2px;
+}
+.hm-chg {
+  font-family:'Space Mono', monospace;
+  font-size:8px; margin-top:1px;
+}
+
+/* tabs */
+.view-tabs {
+  display:flex; border-bottom:1px solid var(--border);
+}
+.view-tab {
+  font-family:'Space Mono', monospace;
+  font-size:10px; letter-spacing:2px;
+  padding:12px 20px;
+  background:transparent; border:none;
+  color:var(--muted); cursor:pointer;
+  border-bottom:2px solid transparent;
+  margin-bottom:-1px; transition:all 0.15s;
+}
+.view-tab:hover { color:var(--text); }
+.view-tab.active-view { color:var(--score-hi); border-bottom-color:var(--score-hi); }
+
+.view-panel { display:none; flex:1; flex-direction:column; }
+.view-panel.active { display:flex; }
+
+/* loading overlay */
+.loading-bar {
+  position:fixed; top:0; left:0; right:0;
+  height:2px; background:transparent;
+  z-index:100;
+}
+.loading-bar-fill {
+  height:100%;
+  background:linear-gradient(90deg, transparent, var(--score-hi), transparent);
+  width:0%; transition:width 0.3s ease;
+  animation:none;
+}
+.loading-bar-fill.scanning {
+  animation:scan-progress 2.5s ease-in-out infinite;
+}
+@keyframes scan-progress {
+  0%   { width:0%;   margin-left:0; }
+  50%  { width:40%;  margin-left:30%; }
+  100% { width:0%;   margin-left:100%; }
+}
+
+/* watchlist btn */
+.watch-btn {
+  background:transparent; border:none;
+  color:var(--muted); cursor:pointer;
+  font-size:14px; padding:4px;
+  transition:color 0.15s;
+}
+.watch-btn:hover, .watch-btn.watched { color:var(--crowd); }
+
+/* empty */
+.empty-msg {
+  padding:60px 20px; text-align:center;
+  font-family:'Space Mono', monospace;
+  font-size:11px; color:var(--muted);
+  line-height:2;
+}
+
+/* toast */
+.toast {
+  position:fixed; bottom:24px; right:24px;
+  background:var(--bg3); border:1px solid var(--border2);
+  color:var(--text);
+  font-family:'Space Mono', monospace; font-size:11px;
+  padding:10px 16px; border-radius:6px;
+  transform:translateY(20px); opacity:0;
+  transition:all 0.25s; z-index:200;
+  pointer-events:none;
+}
+.toast.show { transform:translateY(0); opacity:1; }
+
+@media (max-width: 900px) {
+  .main { grid-template-columns:1fr; }
+  .dive-panel { display:none; }
+  .coin-row { grid-template-columns:28px 100px 60px 1fr 70px; }
+  .fund-col { display:none; }
+}
+</style>
+</head>
+<body>
+
+<div class="loading-bar"><div class="loading-bar-fill" id="loadBar"></div></div>
+<div class="toast" id="toast"></div>
+
+<div class="shell">
+
+  <!-- HEADER -->
+  <header>
+    <div class="logo">
+      <div>
+        <div class="logo-mark">FLOW<span>SCAN</span></div>
+        <div class="logo-sub">Market Interest Flow Scanner</div>
+      </div>
+    </div>
+    <div class="header-right">
+      <span class="scan-time" id="scanTime">— not scanned yet —</span>
+      <button class="btn-scan" id="btnScan" onclick="runScan()">
+        <div class="pulse"></div>
+        RUN SCAN
+      </button>
+    </div>
+  </header>
+
+  <!-- STATE FILTER BAR -->
+  <div class="state-bar" id="stateBar">
+    <div class="state-pill s-all active-filter" onclick="setFilter('ALL',this)">
+      <div class="dot" style="background:var(--score-hi)"></div>
+      <span>ALL</span>
+      <span class="cnt" id="cnt-ALL">—</span>
+    </div>
+    <div class="state-pill s-heat" onclick="setFilter('HEATING',this)">
+      <div class="dot"></div><span>HEATING</span><span class="cnt" id="cnt-HEATING">0</span>
+    </div>
+    <div class="state-pill s-active" onclick="setFilter('ACTIVE',this)">
+      <div class="dot"></div><span>ACTIVE</span><span class="cnt" id="cnt-ACTIVE">0</span>
+    </div>
+    <div class="state-pill s-watch" onclick="setFilter('WATCHING',this)">
+      <div class="dot"></div><span>WATCHING</span><span class="cnt" id="cnt-WATCHING">0</span>
+    </div>
+    <div class="state-pill s-crowd" onclick="setFilter('CROWDED',this)">
+      <div class="dot"></div><span>CROWDED</span><span class="cnt" id="cnt-CROWDED">0</span>
+    </div>
+    <div class="state-pill s-cool" onclick="setFilter('COOLING',this)">
+      <div class="dot"></div><span>COOLING</span><span class="cnt" id="cnt-COOLING">0</span>
+    </div>
+  </div>
+
+  <!-- VIEW TABS -->
+  <div class="view-tabs">
+    <button class="view-tab active-view" onclick="switchView('radar',this)">RADAR</button>
+    <button class="view-tab" onclick="switchView('heatmap',this)">HEATMAP</button>
+    <button class="view-tab" onclick="switchView('watchlist',this)">WATCHLIST</button>
+  </div>
+
+  <!-- RADAR VIEW -->
+  <div class="view-panel active" id="view-radar">
+    <div class="main">
+
+      <!-- COIN LIST -->
+      <div class="radar-panel">
+        <div class="panel-head">
+          <span class="panel-title">Flow Radar</span>
+          <div class="sort-row">
+            <button class="sort-btn active-sort" onclick="sortBy('flowScore',this)">SCORE</button>
+            <button class="sort-btn" onclick="sortBy('oiChangePct',this)">OI Δ</button>
+            <button class="sort-btn" onclick="sortBy('volume24h',this)">VOL</button>
+            <button class="sort-btn" onclick="sortBy('pricePct24h',this)">PRICE Δ</button>
+          </div>
+        </div>
+        <div class="coin-list" id="coinList">
+          <div class="empty-msg">Press RUN SCAN to fetch market data.<br>Scanning ~50 coins across Bybit + Binance.</div>
+        </div>
+      </div>
+
+      <!-- DEEP DIVE -->
+      <div class="dive-panel" id="divePanel">
+        <div class="dive-empty" id="diveEmpty">
+          <div class="big-sym">◈</div>
+          <p>SELECT A COIN<br>TO SEE DEEP ANALYSIS</p>
+        </div>
+        <div class="dive-content hidden" id="diveContent">
+
+          <div class="dive-header">
+            <div>
+              <div class="dive-sym" id="diveSym">—</div>
+              <div class="dive-price" id="divePrice">—</div>
+            </div>
+            <div>
+              <div class="dive-score-big" id="diveScoreBig">—</div>
+              <div class="dive-score-lbl">FLOW SCORE</div>
+            </div>
+          </div>
+
+          <!-- BREAKDOWN BARS -->
+          <div class="dive-section">
+            <div class="dive-section-title">Score Breakdown</div>
+            <div class="breakdown-list" id="breakdownList"></div>
+          </div>
+
+          <!-- CROSS EXCHANGE -->
+          <div class="dive-section">
+            <div class="dive-section-title">Cross-Exchange</div>
+            <div class="cx-grid" id="cxGrid"></div>
+          </div>
+
+          <!-- CHART -->
+          <div class="chart-wrap">
+            <div class="dive-section-title">Open Interest History</div>
+            <div class="chart-tabs">
+              <button class="chart-tab active-tab" onclick="switchChart('5m',this)">5M</button>
+              <button class="chart-tab" onclick="switchChart('1h',this)">1H</button>
+            </div>
+            <div id="deepChart" style="height:160px;"></div>
+          </div>
+
+          <!-- FUNDING HISTORY -->
+          <div class="dive-section">
+            <div class="dive-section-title">Funding Rate History</div>
+            <div class="fund-hist" id="fundHist"></div>
+          </div>
+
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- HEATMAP VIEW -->
+  <div class="view-panel" id="view-heatmap">
+    <div class="panel-head">
+      <span class="panel-title">Interest Heatmap</span>
+      <span style="font-family:'Space Mono',monospace;font-size:9px;color:var(--muted);letter-spacing:1px;">
+        Color = Flow Score intensity
+      </span>
+    </div>
+    <div class="heatmap-panel">
+      <div class="heatmap-grid" id="heatmapGrid">
+        <div class="empty-msg" style="grid-column:1/-1">Run scan to populate heatmap.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WATCHLIST VIEW -->
+  <div class="view-panel" id="view-watchlist">
+    <div class="panel-head">
+      <span class="panel-title">Watchlist</span>
+      <span style="font-family:'Space Mono',monospace;font-size:9px;color:var(--muted);">Pin coins from Radar to track here</span>
+    </div>
+    <div class="coin-list" id="watchlistCoins">
+      <div class="empty-msg">No coins pinned yet.<br>Click ★ on any coin row to add.</div>
+    </div>
+  </div>
+
+</div><!-- /shell -->
+
+<script>
+// ─── CONFIG ──────────────────────────────────────────────────────────────────
+// !! CHANGE THIS to your deployed Cloudflare Worker URL !!
+const WORKER_URL = "https://flowscan.thealphatraderscrypto.workers.dev";
+
+// ─── STATE ───────────────────────────────────────────────────────────────────
+let allCoins      = [];
+let filteredCoins = [];
+let selectedSym   = null;
+let currentFilter = "ALL";
+let currentSort   = "flowScore";
+let watchlist     = JSON.parse(localStorage.getItem("fs_watchlist") || "[]");
+let deepData      = {};    // cache: symbol -> deep dive data
+let chartInstance = null;
+let currentChartTF = "5m";
+let currentDeepSym = null;
+
+// ─── FETCH ───────────────────────────────────────────────────────────────────
+async function runScan() {
+  const btn = document.getElementById("btnScan");
+  btn.disabled = true;
+  btn.classList.add("scanning");
+  btn.querySelector(".pulse").style.animation = "spin-dot 0.5s linear infinite";
+  btn.childNodes[1].textContent = " SCANNING…";
+  document.getElementById("loadBar").classList.add("scanning");
+
+  try {
+    const res = await fetch(WORKER_URL + "/api/scan");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    allCoins = data.coins || [];
+    updateStateCounts(data.meta?.states || {});
+    applyFilterAndSort();
+    renderHeatmap();
+    renderWatchlist();
+    const t = new Date(data.meta?.scannedAt || Date.now());
+    document.getElementById("scanTime").textContent = `Scanned ${t.toLocaleTimeString()}`;
+    showToast(`Scanned ${allCoins.length} coins`);
+  } catch(e) {
+    showToast("Scan failed: " + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove("scanning");
+    btn.querySelector(".pulse").style.animation = "pulse-dot 2s ease-in-out infinite";
+    btn.childNodes[1].textContent = " RUN SCAN";
+    document.getElementById("loadBar").classList.remove("scanning");
+  }
+}
+
+async function loadDeepDive(symbol) {
+  if (deepData[symbol]) { renderDive(symbol, deepData[symbol]); return; }
+  try {
+    const res = await fetch(WORKER_URL + "/api/coin/" + symbol);
+    if (!res.ok) throw new Error("Deep dive failed");
+    const data = await res.json();
+    deepData[symbol] = data;
+    renderDive(symbol, data);
+  } catch(e) {
+    showToast("Deep dive failed for " + symbol);
+  }
+}
+
+// ─── FILTERS + SORT ──────────────────────────────────────────────────────────
+function setFilter(state, el) {
+  currentFilter = state;
+  document.querySelectorAll(".state-pill").forEach(p => p.classList.remove("active-filter"));
+  el.classList.add("active-filter");
+  applyFilterAndSort();
+}
+
+function sortBy(key, el) {
+  currentSort = key;
+  document.querySelectorAll(".sort-btn").forEach(b => b.classList.remove("active-sort"));
+  el.classList.add("active-sort");
+  applyFilterAndSort();
+}
+
+function applyFilterAndSort() {
+  filteredCoins = currentFilter === "ALL"
+    ? [...allCoins]
+    : allCoins.filter(c => c.state === currentFilter);
+
+  filteredCoins.sort((a, b) => {
+    const av = parseFloat(a[currentSort]) || 0;
+    const bv = parseFloat(b[currentSort]) || 0;
+    return bv - av;
+  });
+
+  renderCoinList(filteredCoins, "coinList");
+}
+
+function updateStateCounts(states) {
+  const total = allCoins.length;
+  document.getElementById("cnt-ALL").textContent      = total;
+  document.getElementById("cnt-HEATING").textContent  = states.HEATING  || 0;
+  document.getElementById("cnt-ACTIVE").textContent   = states.ACTIVE   || 0;
+  document.getElementById("cnt-WATCHING").textContent = states.WATCHING || 0;
+  document.getElementById("cnt-CROWDED").textContent  = states.CROWDED  || 0;
+  document.getElementById("cnt-COOLING").textContent  = states.COOLING  || 0;
+}
+
+// ─── RENDER COIN LIST ────────────────────────────────────────────────────────
+function renderCoinList(coins, containerId) {
+  const el = document.getElementById(containerId);
+  if (coins.length === 0) {
+    el.innerHTML = '<div class="empty-msg">No coins match this filter.</div>';
+    return;
+  }
+
+  el.innerHTML = coins.map((c, i) => {
+    const rank     = i + 1;
+    const topClass = rank <= 3 ? "top3" : "";
+    const sym      = c.symbol.replace("USDT","");
+    const score    = c.flowScore;
+    const sCls     = score >= 70 ? "hi" : score >= 45 ? "md" : "lo";
+    const priceF   = formatPrice(c.lastPrice);
+    const pctF     = formatPct(c.pricePct24h);
+    const pctCls   = parseFloat(c.pricePct24h) >= 0 ? "pos" : "neg";
+    const oiF      = formatLarge(c.openInterest);
+    const oiChg    = parseFloat(c.oiChangePct) || 0;
+    const oiChgCls = oiChg >= 0 ? "pos" : "neg";
+    const oiChgF   = (oiChg >= 0 ? "+" : "") + oiChg.toFixed(2) + "%";
+    const fundR    = parseFloat(c.fundingRate) || 0;
+    const fundF    = (fundR * 100).toFixed(4) + "%";
+    const fundCls  = fundR > 0.0001 ? "pos" : fundR < -0.0001 ? "neg" : "neutral";
+    const bd       = c.breakdown || {};
+    const watched  = watchlist.includes(c.symbol);
+    const selCls   = selectedSym === c.symbol ? "selected" : "";
+
+    // mini bar heights (proportional to score components)
+    const bars = [
+      { v: bd.oi || 0,      col: "var(--bar-oi)"   },
+      { v: bd.funding || 0, col: "var(--bar-fund)"  },
+      { v: bd.volume || 0,  col: "var(--bar-vol)"   },
+      { v: bd.diverg || 0,  col: "var(--bar-div)"   },
+      { v: bd.conf || 0,    col: "var(--bar-conf)"  },
+    ];
+    const barHtml = bars.map(b =>
+      `<div class="mini-bar" style="height:${Math.max(2,Math.round(b.v/100*16))}px;background:${b.col};opacity:0.8"></div>`
+    ).join("");
+
+    return `<div class="coin-row ${selCls}" onclick="selectCoin('${c.symbol}')">
+      <div class="rank-num ${topClass}">${rank}</div>
+      <div class="sym-col">
+        <div class="sym-name">${sym}</div>
+        <div class="state-badge badge-${c.state}">${c.state}</div>
+      </div>
+      <div class="score-col">
+        <div class="score-val ${sCls}">${score}</div>
+        <div class="mini-bars">${barHtml}</div>
+      </div>
+      <div class="metrics-col">
+        <div class="metric-line">
+          <span class="ml">P</span>
+          <span class="mv">${priceF}</span>
+          <span class="mv ${pctCls}" style="margin-left:4px">${pctF}</span>
+        </div>
+        <div class="metric-line">
+          <span class="ml">V</span>
+          <span class="mv">${formatLarge(c.volume24h)}</span>
+        </div>
+      </div>
+      <div class="oi-col">
+        <div class="oi-val">${oiF}</div>
+        <div class="oi-chg ${oiChgCls}">${oiChgF}</div>
+      </div>
+      <div class="fund-col">
+        <div class="fund-val ${fundCls}">${fundF}</div>
+        <button class="watch-btn ${watched ? 'watched' : ''}"
+          onclick="event.stopPropagation();toggleWatch('${c.symbol}',this)">
+          ${watched ? "★" : "☆"}
+        </button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+// ─── SELECT COIN ─────────────────────────────────────────────────────────────
+function selectCoin(symbol) {
+  selectedSym = symbol;
+  document.querySelectorAll(".coin-row").forEach(r => r.classList.remove("selected"));
+  const rows = document.querySelectorAll(".coin-row");
+  rows.forEach(r => {
+    if (r.onclick && r.onclick.toString().includes(symbol)) r.classList.add("selected");
+  });
+  // highlight
+  applyFilterAndSort();
+  selectedSym = symbol;
+  renderCoinList(filteredCoins, "coinList");
+
+  currentDeepSym = symbol;
+  currentChartTF = "5m";
+  document.getElementById("diveEmpty").style.display = "none";
+  document.getElementById("diveContent").classList.remove("hidden");
+
+  // fill with cached scan data first
+  const coin = allCoins.find(c => c.symbol === symbol);
+  if (coin) prefillDive(coin);
+
+  loadDeepDive(symbol);
+}
+
+function prefillDive(coin) {
+  const sym = coin.symbol.replace("USDT","");
+  document.getElementById("diveSym").textContent   = sym + "/USDT";
+  document.getElementById("divePrice").textContent = formatPrice(coin.lastPrice);
+  const sbig = document.getElementById("diveScoreBig");
+  sbig.textContent = coin.flowScore;
+  sbig.style.color = coin.flowScore >= 70 ? "var(--score-hi)" : coin.flowScore >= 45 ? "var(--score-md)" : "var(--score-lo)";
+  renderBreakdown(coin.breakdown);
+}
+
+// ─── DEEP DIVE RENDER ────────────────────────────────────────────────────────
+function renderDive(symbol, data) {
+  if (currentDeepSym !== symbol) return;
+  const coin = allCoins.find(c => c.symbol === symbol) || {};
+
+  // cross exchange
+  const byt = data.ticker || {};
+  const bnt = data.binance || {};
+  document.getElementById("cxGrid").innerHTML = `
+    <div class="cx-card">
+      <div class="cx-exch">BYBIT</div>
+      <div class="cx-price">${formatPrice(byt.lastPrice)}</div>
+      <div class="cx-metric"><span class="cx-metric-l">Mark</span><span class="cx-metric-v">${formatPrice(byt.markPrice)}</span></div>
+      <div class="cx-metric"><span class="cx-metric-l">OI</span><span class="cx-metric-v">${formatLarge(byt.openInterest)}</span></div>
+      <div class="cx-metric"><span class="cx-metric-l">24h Vol</span><span class="cx-metric-v">${formatLarge(byt.volume24h)}</span></div>
+      <div class="cx-metric"><span class="cx-metric-l">Funding</span><span class="cx-metric-v ${parseFloat(byt.fundingRate||0)>=0?"pos":"neg"}">${((parseFloat(byt.fundingRate||0))*100).toFixed(4)}%</span></div>
+    </div>
+    <div class="cx-card">
+      <div class="cx-exch">BINANCE</div>
+      <div class="cx-price">${bnt.lastPrice ? formatPrice(bnt.lastPrice) : "—"}</div>
+      <div class="cx-metric"><span class="cx-metric-l">Price Δ</span><span class="cx-metric-v ${parseFloat(bnt.priceChg||0)>=0?"pos":"neg"}">${bnt.priceChg ? parseFloat(bnt.priceChg).toFixed(2)+"%" : "—"}</span></div>
+      <div class="cx-metric"><span class="cx-metric-l">24h Vol</span><span class="cx-metric-v">${bnt.volume ? formatLarge(bnt.volume) : "—"}</span></div>
+    </div>`;
+
+  // funding history chips
+  const fh = data.fundingHistory || [];
+  document.getElementById("fundHist").innerHTML = fh.slice(0,12).map(f => {
+    const r = parseFloat(f.fundingRate) || 0;
+    const pct = (r * 100).toFixed(4);
+    const cls = r > 0.0001 ? "pos" : r < -0.0001 ? "neg" : "zero";
+    return `<span class="fund-chip ${cls}">${pct}%</span>`;
+  }).join("");
+
+  // chart
+  renderOIChart(data, currentChartTF);
+}
+
+// ─── OI CHART ────────────────────────────────────────────────────────────────
+function renderOIChart(data, tf) {
+  const el = document.getElementById("deepChart");
+  el.innerHTML = "";
+
+  const hist = tf === "1h" ? (data.oiHistory?.h1 || []) : (data.oiHistory?.m5 || []);
+  if (!hist || hist.length === 0) {
+    el.innerHTML = '<div style="height:160px;display:flex;align-items:center;justify-content:center;font-family:Space Mono,monospace;font-size:10px;color:var(--muted)">No OI history available</div>';
+    return;
+  }
+
+  // Build Lightweight Charts
+  const chart = LightweightCharts.createChart(el, {
+    width: el.offsetWidth || 340,
+    height: 160,
+    layout: {
+      background: { color: "transparent" },
+      textColor: "#4a5568",
+    },
+    grid: {
+      vertLines: { color: "rgba(255,255,255,0.04)" },
+      horzLines: { color: "rgba(255,255,255,0.04)" },
+    },
+    rightPriceScale: {
+      borderColor: "rgba(255,255,255,0.08)",
+    },
+    timeScale: {
+      borderColor: "rgba(255,255,255,0.08)",
+      timeVisible: true,
+    },
+    crosshair: {
+      vertLine: { color: "rgba(34,211,238,0.3)" },
+      horzLine: { color: "rgba(34,211,238,0.3)" },
+    },
+    handleScroll: false,
+    handleScale: false,
+  });
+
+  const series = chart.addAreaSeries({
+    lineColor: "rgba(34,211,238,0.9)",
+    topColor:  "rgba(34,211,238,0.15)",
+    bottomColor:"rgba(34,211,238,0.0)",
+    lineWidth: 2,
+    priceFormat: { type: "volume" },
+  });
+
+  // Bybit returns newest first — reverse for chart
+  const reversed = [...hist].reverse();
+  const chartData = reversed
+    .map(x => ({
+      time:  Math.floor(parseInt(x.timestamp) / 1000),
+      value: parseFloat(x.openInterest),
+    }))
+    .filter(x => !isNaN(x.value) && x.time > 0);
+
+  if (chartData.length > 0) {
+    series.setData(chartData);
+    chart.timeScale().fitContent();
+  }
+
+  chartInstance = chart;
+
+  // resize observer
+  const ro = new ResizeObserver(() => {
+    if (el.offsetWidth > 0) chart.applyOptions({ width: el.offsetWidth });
+  });
+  ro.observe(el);
+}
+
+function switchChart(tf, btn) {
+  currentChartTF = tf;
+  document.querySelectorAll(".chart-tab").forEach(b => b.classList.remove("active-tab"));
+  btn.classList.add("active-tab");
+  if (currentDeepSym && deepData[currentDeepSym]) {
+    renderOIChart(deepData[currentDeepSym], tf);
+  }
+}
+
+// ─── BREAKDOWN BARS ──────────────────────────────────────────────────────────
+function renderBreakdown(bd) {
+  if (!bd) return;
+  const items = [
+    { key:"oi",      label:"OI MOMENTUM",    val:bd.oi||0,      col:"var(--bar-oi)"   },
+    { key:"funding", label:"FUNDING PRESS.",  val:bd.funding||0, col:"var(--bar-fund)" },
+    { key:"volume",  label:"VOLUME QUALITY",  val:bd.volume||0,  col:"var(--bar-vol)"  },
+    { key:"diverg",  label:"PRICE/OI DIVERG", val:bd.diverg||0,  col:"var(--bar-div)"  },
+    { key:"conf",    label:"TF CONFLUENCE",   val:bd.conf||0,    col:"var(--bar-conf)" },
+  ];
+  document.getElementById("breakdownList").innerHTML = items.map(it => `
+    <div class="bk-row">
+      <div class="bk-head">
+        <span class="bk-name">${it.label}</span>
+        <span class="bk-val" style="color:${it.col}">${it.val}</span>
+      </div>
+      <div class="bk-track">
+        <div class="bk-fill" style="width:${it.val}%;background:${it.col}"></div>
+      </div>
+    </div>`).join("");
+}
+
+// ─── HEATMAP ────────────────────────────────────────────────────────────────
+function renderHeatmap() {
+  const el = document.getElementById("heatmapGrid");
+  if (allCoins.length === 0) return;
+  el.innerHTML = allCoins.map(c => {
+    const score = c.flowScore;
+    const bg    = scoreToColor(score);
+    const sym   = c.symbol.replace("USDT","");
+    const pct   = parseFloat(c.pricePct24h) || 0;
+    const pctCls = pct >= 0 ? "#34d399" : "#f87171";
+    return `<div class="hm-cell" style="background:${bg}" onclick="selectCoin('${c.symbol}');switchView('radar',document.querySelector('.view-tab'))">
+      <div class="hm-sym">${sym}</div>
+      <div class="hm-score" style="color:#fff">${score}</div>
+      <div class="hm-chg" style="color:${pctCls}">${pct>=0?"+":""}${pct.toFixed(1)}%</div>
+    </div>`;
+  }).join("");
+}
+
+function scoreToColor(score) {
+  if (score >= 75) return "rgba(255,107,53,0.35)";
+  if (score >= 60) return "rgba(56,189,248,0.25)";
+  if (score >= 45) return "rgba(167,139,250,0.2)";
+  if (score >= 30) return "rgba(71,85,105,0.3)";
+  return "rgba(30,40,55,0.6)";
+}
+
+// ─── WATCHLIST ───────────────────────────────────────────────────────────────
+function toggleWatch(symbol, btn) {
+  if (watchlist.includes(symbol)) {
+    watchlist = watchlist.filter(s => s !== symbol);
+    btn.textContent = "☆";
+    btn.classList.remove("watched");
+    showToast("Removed from watchlist");
+  } else {
+    watchlist.push(symbol);
+    btn.textContent = "★";
+    btn.classList.add("watched");
+    showToast("Added to watchlist");
+  }
+  localStorage.setItem("fs_watchlist", JSON.stringify(watchlist));
+  renderWatchlist();
+}
+
+function renderWatchlist() {
+  const watched = allCoins.filter(c => watchlist.includes(c.symbol));
+  renderCoinList(watched, "watchlistCoins");
+  if (watched.length === 0) {
+    document.getElementById("watchlistCoins").innerHTML =
+      '<div class="empty-msg">No coins pinned yet.<br>Click ☆ on any coin row to add.</div>';
+  }
+}
+
+// ─── VIEW SWITCH ─────────────────────────────────────────────────────────────
+function switchView(view, el) {
+  document.querySelectorAll(".view-tab").forEach(t => t.classList.remove("active-view"));
+  document.querySelectorAll(".view-panel").forEach(p => p.classList.remove("active"));
+  if (el) el.classList.add("active-view");
+  document.getElementById("view-" + view).classList.add("active");
+  if (view === "watchlist") renderWatchlist();
+}
+
+// ─── FORMATTERS ──────────────────────────────────────────────────────────────
+function formatPrice(v) {
+  const n = parseFloat(v);
+  if (isNaN(n)) return "—";
+  if (n >= 1000) return "$" + n.toLocaleString("en", {maximumFractionDigits:1});
+  if (n >= 1)    return "$" + n.toFixed(4);
+  return "$" + n.toFixed(6);
+}
+
+function formatLarge(v) {
+  const n = parseFloat(v);
+  if (isNaN(n) || n === 0) return "—";
+  if (n >= 1e9) return (n/1e9).toFixed(2) + "B";
+  if (n >= 1e6) return (n/1e6).toFixed(2) + "M";
+  if (n >= 1e3) return (n/1e3).toFixed(1) + "K";
+  return n.toFixed(0);
+}
+
+function formatPct(v) {
+  const n = parseFloat(v);
+  if (isNaN(n)) return "—";
+  return (n >= 0 ? "+" : "") + n.toFixed(2) + "%";
+}
+
+// ─── TOAST ───────────────────────────────────────────────────────────────────
+let toastTimer;
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 2500);
+}
+
+// ─── HIDDEN CLASS ────────────────────────────────────────────────────────────
+const style = document.createElement("style");
+style.textContent = ".hidden { display:none!important; }";
+document.head.appendChild(style);
+</script>
+</body>
+</html>
